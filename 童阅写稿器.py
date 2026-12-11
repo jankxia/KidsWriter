@@ -560,8 +560,18 @@ def quiz_upload_pack(cfg, log=None):
 
     files, total = [], 0
     for name, questions in merged.items():
-        body = json.dumps(quiz_pack_payload(name, questions),
-                          ensure_ascii=False, indent=2).encode("utf-8")
+        p = quiz_edit_path(name)
+        if p.exists():
+            # 清单哈希必须等于电视端实际下载到的磁盘字节，因此直接对原始文件取摘要，
+            # 不重新序列化（旧文件可能是紧凑单行格式，重排会导致校验和漂移）。
+            body = p.read_bytes()
+            try:
+                questions = json.loads(body.decode("utf-8-sig")).get("questions") or questions
+            except Exception:
+                pass
+        else:
+            body = json.dumps(quiz_pack_payload(name, questions),
+                              ensure_ascii=False, indent=2).encode("utf-8")
         subjects = sorted({q.get("s", "common") for q in questions})
         files.append({
             "name": name, "size": len(body),
