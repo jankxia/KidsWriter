@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
-"""阅答题（原童阅写稿器）：文章生成（文字 + 封面 + 逐句音频）、题库出题/校验/上传、在线答题与阅读，确认后再传夸克盘。
+"""阅答题（原童阅写稿器）：文章生成（文字 + 封面 + 逐句音频）、题库出题/校验、在线答题与阅读，
+全部数据落 NAS 本地目录，不经网盘。
 
 用法：
     双击 启动.bat                      打开界面（本地 http://127.0.0.1:8122）
     python 童阅写稿器.py --serve       只起服务
-    python 童阅写稿器.py --cli ...     命令行生成（可加 --upload 直接传）
+    python 童阅写稿器.py --cli ...     命令行生成
 Docker：
-    docker run -d --name kidswriter -p 8122:8122 -v /vol1/1000/kidswriter:/app/data kidswriter:1.0
+    docker run -d --name kidswriter -p 8122:8122 -v /vol3/1000/kidswriter/data:/app/data kidswriter:1.0
 """
 
 import argparse
@@ -122,10 +123,6 @@ COVER_RULES = [
 ]
 
 DEFAULT_CONFIG = {
-    "server": "https://list.717611.xyz",
-    "user": "admin",
-    "password": "jankxia",
-    "root": "夸克/KidsReader",
     "ai_base": "https://open.bigmodel.cn/api/paas/v4",
     "ai_model": "glm-4-flash",
     "api_key": "860ca4b1b0654eee9941a269d1725f24.oGkFCmF9DQyREQvd",
@@ -136,10 +133,6 @@ DEFAULT_CONFIG = {
     "chars": 400,
     "count": 2,
     "skip_dup": True,
-    # 题库包清单地址留空走默认（内网 OpenList → 外网反代 → GitHub 镜像），填了优先用这个
-    "quiz_url": "",
-    # 题库在 OpenList 上的目录，电视端 CleanMiTV 与本工具共用这一套
-    "quiz_root": "夸克/CleanMiTV/quiz",
 }
 
 
@@ -253,79 +246,10 @@ def auth_delete_user(username):
     return True, "已删除账户 %s" % username
 
 
-# ---------------------------------------------------------------- 网盘
-class OL:
-    def __init__(self, base):
-        self.base = base.rstrip("/")
-        self.token = ""
-
-    def _req(self, path, data=None, method="POST", headers=None):
-        body = None if data is None else (
-            data if isinstance(data, bytes) else json.dumps(data).encode()
-        )
-        req = urllib.request.Request(self.base + path, data=body, method=method)
-        req.add_header("User-Agent", UA)
-        if isinstance(data, (dict, list)) or data is None:
-            req.add_header("Content-Type", "application/json")
-        else:
-            req.add_header("Content-Type", "application/octet-stream")
-        if self.token:
-            req.add_header("Authorization", self.token)
-        for k, v in (headers or {}).items():
-            req.add_header(k, v)
-        with urllib.request.urlopen(req, timeout=90) as r:
-            raw = r.read()
-        try:
-            return json.loads(raw.decode())
-        except Exception:
-            return {"code": 200, "raw": raw[:200].decode(errors="replace")}
-
-    def login(self, user, password):
-        r = self._req("/api/auth/login", {"username": user, "password": password})
-        self.token = (r.get("data") or {}).get("token", "")
-        if not self.token:
-            raise RuntimeError("网盘登录失败：" + str(r)[:160])
-        return True
-
-    def list(self, path):
-        r = self._req("/api/fs/list", {"path": path, "page": 1, "per_page": 500})
-        return (r.get("data") or {}).get("content") or []
-
-    def read(self, path):
-        url = self.base + "/d/" + "/".join(urllib.parse.quote(s) for s in path.strip("/").split("/"))
-        req = urllib.request.Request(url)
-        req.add_header("User-Agent", UA)
-        with urllib.request.urlopen(req, timeout=90) as r:
-            return r.read()
-
-    def put(self, path, content, retry=3):
-        enc = urllib.parse.quote(path, safe="/")
-        last = ""
-        for i in range(retry):
-            try:
-                r = self._req("/api/fs/put", content, method="PUT", headers={"File-Path": enc})
-                if r.get("code") == 200:
-                    return True, ""
-                last = r.get("message", "") or str(r)[:80]
-            except Exception as exc:
-                last = "%s: %s" % (type(exc).__name__, exc)
-            time.sleep(1.0 + i)
-        return False, last
-
-    def mkdir(self, path):
-        r = self._req("/api/fs/mkdir", {"path": path})
-        return r.get("code") == 200
 
 
 # ---------------------------------------------------------------- 题库包
-# 题库与 CleanMiTV 电视端共用一套：清单先内网 OpenList，再外网反代，最后 GitHub 镜像。
-# 大资源不打进镜像，用的时候按年级文件从网盘拉，后端代理给前端，避免浏览器跨域。
-QUIZ_URLS = [
-    "http://192.168.1.24:5244/p/%E5%A4%B8%E5%85%8B/CleanMiTV/quiz/index.json",
-    "https://list.717611.xyz/p/%E5%A4%B8%E5%85%8B/CleanMiTV/quiz/index.json",
-    "https://github.com/jankxia/cleanmitv/releases/download/quiz-pack-v4/index.json",
-]
-
+# 题库与 CleanMiTV 电视端共用一套，只读 NAS 本地 quiz-edit 目录，不再经网盘/镜像。
 QUIZ_STAGES = {
     "primary": {"label": "小学", "grades": [1, 2, 3, 4, 5, 6],
                 "subjects": ["chinese", "math", "english"]},
@@ -344,140 +268,9 @@ SUBJECT_LABELS = {
 
 QUIZ_FILE_RE = re.compile(r"^(primary|middle|high)-(\d+)\.json$")
 QUIZ_CACHE_GAP = 5 * 60          # 清单多久内不重新探一次，秒
-QUIZ_CHUNK = 32768               # 长文件断点续读的块大小
 
 _quiz_manifest = {"at": 0.0, "root": None, "base": ""}
 _quiz_files = {}                 # 年级文件名 -> 题目列表（后端内存缓存）
-
-
-def quiz_candidates(cfg):
-    out = []
-    saved = (cfg.get("quiz_url") or "").strip()
-    if saved:
-        out.append(saved)
-    for u in QUIZ_URLS:
-        if u not in out:
-            out.append(u)
-    return out
-
-
-def _is_lan(url):
-    return url.startswith("http://192.168.") or url.startswith("http://10.") \
-        or url.startswith("http://127.0.0.1") or url.startswith("http://localhost/")
-
-
-def _read_deadline(r, deadline, chunk=65536):
-    """分块读取，超过 deadline 直接抛超时；urlopen 的 timeout 只管单次 socket 操作，不包总时长。"""
-    out = bytearray()
-    while True:
-        if time.time() > deadline:
-            raise TimeoutError("读取超时")
-        part = r.read(chunk)
-        if not part:
-            break
-        out.extend(part)
-    return bytes(out)
-
-
-import concurrent.futures
-_quiz_pool = concurrent.futures.ThreadPoolExecutor(max_workers=4)
-
-
-def _quiz_fetch_once(url, eff):
-    deadline = time.time() + eff
-    # 内网地址直连，不经过系统代理；外网走系统代理（本机代理 127.0.0.1:2080）
-    if _is_lan(url):
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    else:
-        opener = urllib.request.build_opener()
-    req = urllib.request.Request(url)
-    req.add_header("User-Agent", UA)
-    req.add_header("Connection", "close")
-    req.add_header("Accept-Encoding", "identity")
-    with opener.open(req, timeout=max(2, eff // 2)) as r:
-        return _read_deadline(r, deadline)
-
-
-def _quiz_is_local(url):
-    return url.startswith("file://") or os.path.exists(url)
-
-
-def _quiz_local_read(url):
-    p = url[7:] if url.startswith("file://") else url
-    if os.path.isdir(p):
-        p = os.path.join(p, "index.json")
-    with open(p, "rb") as f:
-        return f.read()
-
-
-def _quiz_join(base, name):
-    if _quiz_is_local(base):
-        b = base[7:] if base.startswith("file://") else base
-        return os.path.join(b, name)
-    return base[:base.rfind("/") + 1] + name
-
-
-def _quiz_http_get(url, timeout):
-    """读一个 URL；本地目录直读；OpenList 长连接不主动关，要求 Connection: close，短读再走 Range 续读。"""
-    if _quiz_is_local(url):
-        return _quiz_local_read(url)
-    last = None
-    eff = min(5000 if _is_lan(url) else 10000, timeout)
-    try:
-        fut = _quiz_pool.submit(_quiz_fetch_once, url, eff)
-        body = fut.result(timeout=eff + 2)
-        if body:
-            return body
-    except Exception as exc:
-        last = exc
-        # 连不上、超时、HTTP 错误（含 502）直接换下一个镜像，不做断点续读
-        if isinstance(exc, (urllib.error.URLError, TimeoutError, OSError,
-                             concurrent.futures.TimeoutError)):
-            raise
-    # 只剩流式中断这类情况：按 32KB 块断点续读
-    return _quiz_http_ranged(url, timeout, last)
-
-
-def _quiz_http_ranged(url, timeout, last_err):
-    out = bytearray()
-    total = -1
-    eff = min(5000 if _is_lan(url) else 10000, timeout)
-    for attempt in range(3):
-        pos = len(out)
-        end = total > 0 and min(pos + QUIZ_CHUNK, total) - 1 or pos + QUIZ_CHUNK - 1
-        req = urllib.request.Request(url)
-        req.add_header("User-Agent", UA)
-        req.add_header("Connection", "close")
-        req.add_header("Accept-Encoding", "identity")
-        req.add_header("Range", "bytes=%d-%d" % (pos, end))
-        try:
-            with urllib.request.urlopen(req, timeout=eff) as r:
-                code = getattr(r, "status", 200)
-                if code == 200:
-                    return r.read()
-                if code != 206:
-                    raise RuntimeError("HTTP %d" % code)
-                cr = r.headers.get("Content-Range")
-                if cr and total < 0:
-                    tail = cr.rsplit("/", 1)[-1]
-                    if tail.isdigit():
-                        total = int(tail)
-                part = r.read()
-                if not part:
-                    raise RuntimeError("empty range at %d" % pos)
-                out.extend(part)
-                attempt = 0
-                if total > 0 and len(out) >= total:
-                    break
-                if total < 0 and len(part) < QUIZ_CHUNK:
-                    break
-        except Exception as exc:
-            if attempt == 5:
-                raise RuntimeError("续读失败：%s" % exc)
-            time.sleep(0.4 * (attempt + 1))
-    if total > 0 and len(out) != total:
-        raise RuntimeError("短读 %d/%d" % (len(out), total))
-    return bytes(out)
 
 
 def quiz_local_manifest():
@@ -493,85 +286,36 @@ def quiz_local_manifest():
 
 
 def quiz_manifest(cfg, force=False):
-    """返回 (清单 dict, 答中的镜像 base)；五分钟内复用缓存。本地 quiz-edit 优先，网盘兜底。"""
+    """返回 (本地清单 dict, "local")；五分钟内复用缓存。只读 NAS 本地 quiz-edit。"""
     if not force and _quiz_manifest["root"] and \
             time.time() - _quiz_manifest["at"] < QUIZ_CACHE_GAP:
         return _quiz_manifest["root"], _quiz_manifest["base"]
     local = quiz_local_manifest()
-    if local is not None:
-        _quiz_manifest.update(at=time.time(), root=local, base="local")
-        return local, "local"
-    last = None
-    for base in quiz_candidates(cfg):
-        if not base:
-            continue
-        try:
-            body = _quiz_http_get(base, 20000)
-            root = json.loads(body.decode("utf-8"))
-            files = root.get("files") or []
-            if files:
-                _quiz_manifest.update(at=time.time(), root=root, base=base)
-                return root, base
-        except Exception as exc:
-            last = exc
-    raise RuntimeError("题库清单拉取失败：%s" % str(last)[:120])
-
-
-def _quiz_file_mirrors(base, entry, name):
-    """清单里给了 url 就先用；否则按答中的镜像目录拼；再把其余候选目录都试一遍。"""
-    links = []
-    link = (entry or {}).get("url") or ""
-    if link:
-        links.append(link)
-    links.append(_quiz_join(base, name))
-    for other in quiz_candidates(load_config()):
-        links.append(_quiz_join(other, name))
-    seen, uniq = set(), []
-    for u in links:
-        if u and u not in seen:
-            seen.add(u)
-            uniq.append(u)
-    return uniq
+    if local is None:
+        raise RuntimeError("本地题库清单缺失：quiz-edit/index.json")
+    _quiz_manifest.update(at=time.time(), root=local, base="local")
+    return local, "local"
 
 
 def quiz_questions(cfg, name):
-    """按年级文件名取题目列表；本地 quiz-edit 优先，网盘镜像兜底并带 sha256 校验。"""
+    """按年级文件名取题目列表；只读本地 quiz-edit。"""
     m = QUIZ_FILE_RE.match(name or "")
     if not m:
         raise RuntimeError("题库文件名不合法：%s" % name)
     if name in _quiz_files:
         return _quiz_files[name]
-    local = quiz_local_questions(name)
-    if local:
-        _quiz_files[name] = local
-        return local
-    root, base = quiz_manifest(cfg)
-    entry = next((f for f in root.get("files", []) if f.get("name") == name), None)
-    sha = (entry or {}).get("sha256", "").strip().lower()
-    last = None
-    for link in _quiz_file_mirrors(base, entry, name):
-        try:
-            body = _quiz_http_get(link, 60000)
-            if sha:
-                digest = hashlib.sha256(body).hexdigest()
-                if not digest.startswith(sha):
-                    raise RuntimeError("校验和不符：%s" % name)
-            node = json.loads(body.decode("utf-8"))
-            questions = node.get("questions") or []
-            if not questions:
-                raise RuntimeError("题库为空：%s" % name)
-            _quiz_files[name] = questions
-            return questions
-        except Exception as exc:
-            last = exc
-    raise RuntimeError("题库 %s 拉取失败：%s" % (name, str(last)[:120]))
+    questions = quiz_local_questions(name)
+    if not questions:
+        raise RuntimeError("本地题库为空：%s" % name)
+    _quiz_files[name] = questions
+    return questions
 
 
 def quiz_grade_file(stage, grade):
     return "%s-%d.json" % (stage, int(grade))
 
 
-# ---------------- 出题 / 校验 / 上传 ----------------
+# ---------------- 出题 / 校验 ----------------
 QUIZ_EDIT_DIR = DATA_DIR / "quiz-edit"
 
 STAGE_PREFIX = {"primary": "p", "middle": "m", "high": "h"}
@@ -661,21 +405,16 @@ def quiz_validate(questions, stage, grade, subject):
 
 
 def quiz_load_edit(cfg, name):
-    """编辑用题目：本地暂存优先，其次网盘基线；都没有返回空列表。"""
+    """编辑用题目：只读本地暂存；没有返回空列表。"""
     m = QUIZ_FILE_RE.match(name or "")
     if not m:
         raise RuntimeError("题库文件名不合法：%s" % name)
     local = quiz_local_questions(name)
-    if local is not None:
-        return local, "local"
-    try:
-        return quiz_questions(cfg, name), "netdisk"
-    except Exception:
-        return [], "empty"
+    return (local or []), "local"
 
 
 def quiz_save_local(name, questions):
-    """校验通过后写入本地暂存目录，等「上传题库」一起回传网盘。"""
+    """校验通过后写入本地暂存目录。"""
     m = QUIZ_FILE_RE.match(name or "")
     if not m:
         raise RuntimeError("题库文件名不合法：%s" % name)
@@ -801,29 +540,14 @@ def quiz_ai_generate(cfg, stage, grade, subject, count, topic):
 
 
 def quiz_pack_payload(name, questions):
-    """打包成网盘文件内容（与电视端解析格式一致）。"""
+    """打包成本地文件内容（与电视端解析格式一致）。"""
     m = QUIZ_FILE_RE.match(name)
     stage, grade = m.group(1), int(m.group(2))
     return {"version": 1, "stage": stage, "grade": grade, "questions": questions}
 
 
-def _ol_baseline(ol, root, name):
-    """内网 OL 直读网盘基线题目；不做 sha 校验、不回退外网镜像，失败返回空列表。"""
-    try:
-        node = json.loads(ol.read("%s/%s" % (root, name)).decode("utf-8"))
-        return node.get("questions") or []
-    except Exception:
-        return []
-
-
-def quiz_upload_pack(cfg, log):
-    """把本地暂存合并进网盘基线，回传有改动的年级文件，重建并上传 index.json 清单。"""
-    root = "/" + cfg.get("quiz_root", "夸克/CleanMiTV/quiz").strip("/")
-    ol = OL(cfg["server"])
-    ol.login(cfg["user"], cfg["password"])
-    ol.mkdir(root)
-
-    # 12 个年级文件：本地暂存覆盖网盘基线；其余从内网 OL 直读，不走 sha 校验/外网回退
+def quiz_upload_pack(cfg, log=None):
+    """扫本地 quiz-edit 12 个年级文件，重建本地 index.json 清单（不接触网盘）。"""
     merged, changed = {}, []
     for stage, grades in (("primary", range(1, 7)), ("middle", range(7, 10)),
                           ("high", range(10, 13))):
@@ -831,22 +555,9 @@ def quiz_upload_pack(cfg, log):
             name = quiz_grade_file(stage, g)
             local = quiz_local_questions(name)
             if local is not None:
-                questions = local
                 changed.append(name)
-            else:
-                questions = _ol_baseline(ol, root, name)
-            merged[name] = questions
+            merged[name] = local or []
 
-    # 回传有改动的年级文件
-    for name in changed:
-        body = json.dumps(quiz_pack_payload(name, merged[name]),
-                           ensure_ascii=False, indent=2).encode("utf-8")
-        ok, msg = ol.put("%s/%s" % (root, name), body)
-        if not ok:
-            raise RuntimeError("上传 %s 失败：%s" % (name, msg))
-        log("已上传 %s（%d 题）" % (name, len(merged[name])))
-
-    # 重建清单：版本号取时间戳，带题量、学科、大小、sha256
     files, total = [], 0
     for name, questions in merged.items():
         body = json.dumps(quiz_pack_payload(name, questions),
@@ -863,10 +574,11 @@ def quiz_upload_pack(cfg, log):
         "version": stamp, "count": total, "generated": time.strftime("%Y-%m-%d"),
         "files": files,
     }
-    mbody = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
-    ok, msg = ol.put("%s/index.json" % root, mbody)
-    if not ok:
-        raise RuntimeError("上传清单失败：%s" % msg)
+    QUIZ_EDIT_DIR.mkdir(parents=True, exist_ok=True)
+    quiz_edit_path("index.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    if log:
+        log("本地题库清单已重建：%d 题，版本 %s" % (total, stamp))
     # 清单更新后清掉内存缓存，下次练习拉到新版本
     _quiz_manifest.update(at=0, root=None, base="")
     _quiz_files.clear()
@@ -888,17 +600,9 @@ def _quiz_dedup_merge(base, additions):
 
 
 def quiz_ai_commit(cfg, stage, grade, subject, new_questions, log):
-    """AI 出题后自动合并基线、落盘暂存并回传网盘，无需手动保存/上传。"""
+    """AI 出题后自动合并基线、落盘本地暂存并重建本地清单，无需手动上传。"""
     name = quiz_grade_file(stage, grade)
-    base = quiz_local_questions(name)
-    if base is None:
-        root = "/" + cfg.get("quiz_root", "夸克/CleanMiTV/quiz").strip("/")
-        try:
-            ol = OL(cfg["server"])
-            ol.login(cfg["user"], cfg["password"])
-            base = _ol_baseline(ol, root, name)
-        except Exception:
-            base = []
+    base = quiz_local_questions(name) or []
     merged, added = _quiz_dedup_merge(base, new_questions)
     for q in merged[len(base):]:
         q["id"] = quiz_next_id(merged, stage, grade, subject)
@@ -908,37 +612,64 @@ def quiz_ai_commit(cfg, stage, grade, subject, new_questions, log):
             "changed": result["changed"], "version": result["version"]}
 
 
-# ---------------------------------------------------------------- 阅读（网盘文章）
-def _ol_article_dir(cfg):
-    return "/" + cfg["root"].strip("/") + "/content/ai"
+# ---------------------------------------------------------------- 阅读（本地文章）
+def _local_json_path(aid):
+    """按文章 id 找本地 json：先 content/ai 镜像目录，再本地生成目录。"""
+    if not aid or "/" in aid or "\\" in aid:
+        return None
+    p1 = OUTPUT / "content" / "ai" / (aid + ".json")
+    if p1.exists():
+        return p1
+    p2 = OUTPUT / aid / (aid + ".json")
+    if p2.exists():
+        return p2
+    return None
 
 
-def _ol_abs_url(cfg, path):
-    if not path:
-        return ""
-    return cfg["server"].rstrip("/") + "/d/" + "/".join(
-        urllib.parse.quote(s) for s in path.strip("/").split("/"))
+def _local_dir(aid):
+    return OUTPUT / aid
+
+
+def _local_article_files():
+    """本地全部文章 json：content/ai 镜像目录 + 本地生成目录，按 aid 去重。"""
+    found = {}
+    ai = OUTPUT / "content" / "ai"
+    if ai.exists():
+        for p in ai.glob("*.json"):
+            found[p.stem] = p
+    if not OUTPUT.exists():
+        return found
+    for d in OUTPUT.iterdir():
+        if not d.is_dir() or d.name in ("content",) or d.name.startswith("."):
+            continue
+        jf = d / (d.name + ".json")
+        if jf.exists() and jf.stem not in found:
+            found[jf.stem] = jf
+    return found
+
+
+def _load_article_node(cfg, aid):
+    """取文章 json 对象：只读 NAS 本地目录。"""
+    lp = _local_json_path(aid)
+    if not lp:
+        raise RuntimeError("本地没有这篇文章：" + aid)
+    return json.loads(lp.read_text(encoding="utf-8-sig"))
 
 
 def reader_list_articles(cfg, category=""):
-    ol = OL(cfg["server"])
-    ol.login(cfg["user"], cfg["password"])
-    names = [e["name"] for e in ol.list(_ol_article_dir(cfg)) if e["name"].endswith(".json")]
-
-    def fetch(name):
+    local = _local_article_files()
+    items = []
+    for aid, p in local.items():
         try:
-            node = json.loads(ol.read(_ol_article_dir(cfg) + "/" + name).decode("utf-8"))
+            node = json.loads(p.read_text(encoding="utf-8-sig"))
             sents = node.get("sentences") or []
             chars = sum(len(s.get("text", "")) for s in sents)
-            return {"id": node.get("id") or name[:-5], "title": node.get("title", ""),
-                    "category": node.get("category", ""), "chars": chars,
-                    "sents": len(sents), "cover": node.get("cover", "")}
+            cover = "/api/reader/cover?id=" + aid if (_local_dir(aid) / "cover.jpg").exists() else ""
+            items.append({"id": node.get("id") or aid, "title": node.get("title", ""),
+                          "category": node.get("category", ""), "chars": chars,
+                          "sents": len(sents), "cover": cover})
         except Exception:
-            return None
-
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        items = [x for x in ex.map(fetch, names) if x]
+            continue
     if category:
         items = [x for x in items if x["category"] == category]
     items.sort(key=lambda x: x["id"])
@@ -948,9 +679,7 @@ def reader_list_articles(cfg, category=""):
 def reader_get_article(cfg, aid):
     if not aid or "/" in aid or "\\" in aid:
         raise RuntimeError("文章 id 不合法")
-    ol = OL(cfg["server"])
-    ol.login(cfg["user"], cfg["password"])
-    node = json.loads(ol.read(_ol_article_dir(cfg) + "/" + aid + ".json").decode("utf-8"))
+    node = _load_article_node(cfg, aid)
     is_primary = str(node.get("category", "")).startswith("小学")
     sents = []
     for s in node.get("sentences") or []:
@@ -965,43 +694,37 @@ def reader_get_article(cfg, aid):
             "image": s.get("image") or "",
         })
     chars = sum(len(s.get("text", "")) for s in sents)
-    cover = ""
-    try:
-        entries = ol.list("/" + cfg["root"].strip("/") + "/" + aid)
-        if any(e["name"].lower() == "cover.jpg" for e in entries):
-            cover = "/api/reader/cover?id=" + aid
-    except Exception:
-        pass
+    cover = "/api/reader/cover?id=" + aid if (_local_dir(aid) / "cover.jpg").exists() else ""
     return {"id": node.get("id", aid), "title": node.get("title", ""),
             "category": node.get("category", ""), "body": node.get("body", ""),
             "chars": chars, "cover": cover, "sentences": sents}
 
 
 def reader_audio_bytes(cfg, aid, idx):
-    """后端在内网代取某篇文章某句的配音 mp3 字节，供前端同源代理播放，
-    避免浏览器直连 OpenList 局域网地址在跨网段/隧道下不可达。"""
+    """取某篇文章某句的配音 mp3 字节：只读 NAS 本地目录（新格式 001 起、老格式 000 起）。
+    后端同源代理播放，浏览器只访问本服务端口。"""
     if not aid or "/" in aid or "\\" in aid:
         raise RuntimeError("文章 id 不合法")
-    ol = OL(cfg["server"])
-    ol.login(cfg["user"], cfg["password"])
-    node = json.loads(ol.read(_ol_article_dir(cfg) + "/" + aid + ".json").decode("utf-8"))
+    node = _load_article_node(cfg, aid)
     sents = node.get("sentences") or []
     if idx < 0 or idx >= len(sents):
         raise RuntimeError("句子序号不合法")
-    rel = sents[idx].get("audio") or ""
-    if not rel:
-        raise RuntimeError("该句无配音")
-    return ol.read(rel)
+    d = _local_dir(aid)
+    for name in ("%03d.mp3" % (idx + 1), "%03d.mp3" % idx):
+        fp = d / name
+        if fp.exists():
+            return fp.read_bytes()
+    raise RuntimeError("本地无该句配音：%s #%d" % (aid, idx))
 
 
 def reader_cover_bytes(cfg, aid):
-    """后端在内网代取文章封面 cover.jpg，供前端同源代理显示。"""
+    """取文章封面 cover.jpg：只读 NAS 本地目录。"""
     if not aid or "/" in aid or "\\" in aid:
         raise RuntimeError("文章 id 不合法")
-    ol = OL(cfg["server"])
-    ol.login(cfg["user"], cfg["password"])
-    rel = "/" + cfg["root"].strip("/") + "/" + aid + "/cover.jpg"
-    return ol.read(rel)
+    fp = _local_dir(aid) / "cover.jpg"
+    if fp.exists():
+        return fp.read_bytes()
+    raise RuntimeError("本地无封面：" + aid)
 
 
 # ---------------------------------------------------------------- 文本
@@ -1286,7 +1009,7 @@ def synth_all(jobs, voice, rate, conc, on_progress=None):
     return [r is True for r in results]
 
 
-# ---------------------------------------------------------------- 文章编码（与网盘、APK 共用一套）
+# ---------------------------------------------------------------- 文章编码
 ID_STAGE = {"小学": "X", "初中": "C", "高中": "G"}
 ID_GRADE = {"一": "1", "二": "2", "三": "3", "四": "4", "五": "5", "六": "6"}
 
@@ -1321,21 +1044,13 @@ def encode_id(cfg, category, title, fallback=""):
     prefix = id_prefix(category)
     if not prefix:
         return fallback
-    seq = 1
-    try:
-        ol = OL(cfg["server"])
-        ol.login(cfg["user"], cfg["password"])
-        base = "/%s/content/ai" % cfg["root"].strip("/")
-        names = [e["name"][:-5] for e in ol.list(base) if e["name"].endswith(".json")]
-        used = []
-        for n in names:
-            if n.startswith(prefix) and len(n) >= len(prefix) + 5:
-                tail = n[len(prefix):len(prefix) + 5]
-                if tail.isdigit():
-                    used.append(int(tail))
-        seq = (max(used) + 1) if used else 1
-    except Exception:
-        seq = 1
+    used = []
+    for n in _local_article_files():
+        if n.startswith(prefix) and len(n) >= len(prefix) + 5:
+            tail = n[len(prefix):len(prefix) + 5]
+            if tail.isdigit():
+                used.append(int(tail))
+    seq = (max(used) + 1) if used else 1
     return "%s%05d%s" % (prefix, seq, title_code(title))
 
 
@@ -1387,14 +1102,14 @@ def task_rekey(old, new):
 
 
 def boot_scan():
-    """重启后把本地已生成、还没上传的稿子重新列成「待上传」。"""
+    """重启后把本地已生成的稿子重新列成「已生成」。"""
     if not OUTPUT.exists():
         return
     dirs = [d for d in OUTPUT.iterdir() if d.is_dir()]
     dirs.sort(key=lambda p: p.stat().st_mtime)
     for d in dirs:
         jf = d / (d.name + ".json")
-        if not jf.exists() or (d / ".uploaded").exists():
+        if not jf.exists():
             continue
         if d.name in TASKS:
             continue
@@ -1415,8 +1130,8 @@ def boot_scan():
                  sents=len(payload.get("sentences") or []),
                  mp3=len(list(d.glob("*.mp3"))),
                  cover=cover_name,
-                 status="待上传", step="重启前生成，等确认", progress=100, ready=True)
-        push("恢复本地待上传：%s《%s》" % (d.name, payload.get("title", "")))
+                 status="已生成", step="重启前生成", progress=100, ready=True)
+        push("恢复本地稿件：%s《%s》" % (d.name, payload.get("title", "")))
 
 
 # ---------------------------------------------------------------- 单篇生成
@@ -1509,7 +1224,7 @@ def gen_one(cfg, grade, chars, topic, aid, titles, opts, log, stop):
     sent_list = []
     for i, s in enumerate(sents):
         d = {"text": s, "pinyin": "", "image": "",
-             "audio": "/%s/%s/%03d.mp3" % (cfg["root"], aid, i + 1)}
+             "audio": "%03d.mp3" % (i + 1)}
         if is_primary:
             toks = pinyin_tokens(s)
             if toks:
@@ -1529,7 +1244,7 @@ def gen_one(cfg, grade, chars, topic, aid, titles, opts, log, stop):
         "autoChecked": True,
         "autoCheckNote": "电脑写稿器生成" + ("（小学已逐字注音）" if is_primary else ""),
         "manualChecked": False,
-        "cover": "/%s/%s/cover.jpg" % (cfg["root"], aid) if cover else "",
+        "cover": ("/api/reader/cover?id=" + aid) if cover else "",
         "maxChars": count_chars(body),
         "sentences": sent_list,
     }
@@ -1538,68 +1253,10 @@ def gen_one(cfg, grade, chars, topic, aid, titles, opts, log, stop):
     (out_dir / (aid + ".json")).write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    task_set(aid, status="待上传", step="已生成，等确认", progress=100,
+    task_set(aid, status="已生成", step="已生成", progress=100,
              mp3=len(mp3_files), ready=True)
-    log("  已生成完毕，本地在 %s；确认后点「上传」" % out_dir)
+    log("  已生成完毕，本地在 %s" % out_dir)
     return {"aid": aid, "title": title, "sents": len(sents), "mp3": len(mp3_files)}
-
-
-# ---------------------------------------------------------------- 上传
-def upload_one(cfg, aid, log):
-    out_dir = OUTPUT / aid
-    jf = out_dir / (aid + ".json")
-    if not jf.exists():
-        task_set(aid, status="上传失败", step="本地文件缺失", error="没有 json")
-        log("  %s 本地没有 json，无法上传" % aid)
-        return False
-    payload = json.loads(jf.read_text(encoding="utf-8"))
-    mp3s = sorted(out_dir.glob("*.mp3"))
-    cover = out_dir / "cover.jpg"
-    root = "/" + cfg["root"].strip("/")
-
-    task_set(aid, status="上传中", step="连接网盘", progress=0,
-             upload_total=len(mp3s), upload_done_count=0)
-    ol = OL(cfg["server"])
-    try:
-        ol.login(cfg["user"], cfg["password"])
-    except Exception as exc:
-        task_set(aid, status="上传失败", step="登录失败", error=str(exc)[:80])
-        log("  网盘登录失败：%s" % exc)
-        return False
-
-    ol.mkdir("%s/%s" % (root, aid))
-    done = fail = 0
-    step = max(1, len(mp3s) // 4)
-    for p in mp3s:
-        o, m = ol.put("%s/%s/%s" % (root, aid, p.name), p.read_bytes())
-        if o:
-            done += 1
-        else:
-            fail += 1
-            log("    上传失败 %s %s" % (p.name, m))
-        task_set(aid, step="上传 mp3 %d/%d" % (done + fail, len(mp3s)),
-                 progress=int(90 * (done + fail) / max(1, len(mp3s))),
-                 upload_done_count=done)
-        if done == 1 or done + fail == len(mp3s) or (done + fail) % step == 0:
-            log("  [上传中] mp3 %d/%d" % (done + fail, len(mp3s)))
-    if cover.exists():
-        o, m = ol.put("%s/%s/cover.jpg" % (root, aid), cover.read_bytes())
-        if not o:
-            log("    封面上传失败：%s" % m)
-    o, m = ol.put("%s/content/ai/%s.json" % (root, aid),
-                  jf.read_bytes())
-    log("  上传 %s：mp3 %d/%d，封面 %s，json %s" % (
-        aid, done, len(mp3s), "有" if cover.exists() else "无", "已写入" if o else "失败 " + m))
-    if not o:
-        task_set(aid, status="上传失败", step="json 写入失败", error=m[:80])
-        return False
-    task_set(aid, status="已上传", step="电视端下次打开即可见", progress=100,
-             upload_done_count=done, upload_done=True)
-    try:
-        (out_dir / ".uploaded").write_text(str(int(time.time())), encoding="utf-8")
-    except Exception:
-        pass
-    return True
 
 
 # ---------------------------------------------------------------- 生成批次
@@ -1612,26 +1269,14 @@ def run_job(cfg, opts, log, stop, ids=None):
 
     titles = []
     if opts["skip_dup"] and not offline:
-        try:
-            from concurrent.futures import ThreadPoolExecutor
-
-            ol = OL(cfg["server"])
-            ol.login(cfg["user"], cfg["password"])
-            base = "/%s/content/ai" % cfg["root"].strip("/")
-            names = [e["name"] for e in ol.list(base)[:60] if e["name"].endswith(".json")]
-            log("读取网盘已有标题（%d 篇）…" % len(names))
-
-            def fetch(name):
-                try:
-                    return json.loads(ol.read(base + "/" + name).decode("utf-8")).get("title", "")
-                except Exception:
-                    return ""
-
-            with ThreadPoolExecutor(max_workers=8) as ex:
-                titles = [t for t in ex.map(fetch, names) if t]
-            log("网盘已有 %d 篇，会避开同名标题" % len(titles))
-        except Exception as exc:
-            log("读取已有标题失败（继续）：%s" % exc)
+        for _aid, p in _local_article_files().items():
+            try:
+                t = json.loads(p.read_text(encoding="utf-8-sig")).get("title", "")
+                if t:
+                    titles.append(t)
+            except Exception:
+                continue
+        log("本地已有 %d 篇，会避开同名标题" % len(titles))
 
     stamp = int(time.time() * 1000)
     made = []
@@ -1657,7 +1302,7 @@ def run_job(cfg, opts, log, stop, ids=None):
             made.append(r)
             log("  进度 %d/%d 篇" % (len(made), count))
     log("")
-    log("=== 本次生成 %d / %d 篇，全部停在「待上传」，确认后点上传按钮 ===" % (len(made), count))
+    log("=== 本次生成 %d / %d 篇，均已落到 NAS 本地 ===" % (len(made), count))
     return made
 
 
@@ -1707,8 +1352,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- 鉴权 ----
     ADMIN_GET = {"/api/state", "/api/tasks", "/api/quiz/edits"}
-    ADMIN_POST = {"/api/start", "/api/stop", "/api/upload", "/api/test",
-                  "/api/test/conn", "/api/delete", "/api/delete_many",
+    ADMIN_POST = {"/api/start", "/api/stop",
+                  "/api/delete", "/api/delete_many",
                   "/api/quiz/ai", "/api/quiz/save", "/api/quiz/upload"}
     # 登录即可（管理员、一般账户都能访问）的答题/阅读接口
     USER_GET = {"/api/quiz/manifest", "/api/quiz/file", "/api/quiz/edit",
@@ -1805,19 +1450,12 @@ class Handler(BaseHTTPRequestHandler):
                 })
         if path == "/api/config":
             cfg = load_config()
-            me = self._current()
-            is_admin = bool(me and me["role"] == "admin")
             payload = {
                 "grade": cfg["grade"], "chars": cfg["chars"], "count": cfg["count"],
-                "voice": cfg["voice"], "rate": cfg["rate"], "root": cfg["root"],
+                "voice": cfg["voice"], "rate": cfg["rate"],
                 "covers": len(cover_pool()), "port": PORT,
-                "quiz_url": cfg.get("quiz_url", ""),
-                "quiz_root": cfg.get("quiz_root", "夸克/CleanMiTV/quiz"),
                 "quiz_stages": QUIZ_STAGES, "subject_labels": SUBJECT_LABELS,
             }
-            if is_admin:
-                payload.update({"server": cfg["server"], "user": cfg["user"],
-                                "password": cfg["password"]})
             return self._send(200, payload)
         if path == "/api/quiz/manifest":
             cfg = load_config()
@@ -1969,10 +1607,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": False, "msg": "正在生成，等这一批结束"})
             opts = self._opts(data)
             cfg = load_config()
-            for k in ("server", "user", "password"):
-                if data.get(k):
-                    cfg[k] = data[k]
-            save_config(cfg)
             with LOCK:
                 TASKS.clear()
                 TASK_ORDER.clear()
@@ -1992,7 +1626,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     with LOCK2:
                         STATE["running"] = False
-                        STATE["status"] = "生成完成，等上传"
+                        STATE["status"] = "生成完成"
                     push("")
 
             threading.Thread(target=worker, daemon=True).start()
@@ -2006,79 +1640,13 @@ class Handler(BaseHTTPRequestHandler):
             push("正在停止…")
             return self._send(200, {"ok": True})
 
-        if path == "/api/upload":
-            ids = data.get("ids") or []
-            if not ids:
-                ids = [t["id"] for t in task_snapshot() if t.get("ready") and not t.get("upload_done")]
-            if not ids:
-                return self._send(200, {"ok": False, "msg": "没有可上传的文章"})
-            cfg = load_config()
-            for k in ("server", "user", "password"):
-                if data.get(k):
-                    cfg[k] = data[k]
-            save_config(cfg)
-
-            def up_worker():
-                okn = 0
-                for aid in ids:
-                    push("")
-                    push("--- 上传 %s ---" % aid)
-                    try:
-                        if upload_one(cfg, aid, push):
-                            okn += 1
-                    except Exception as exc:
-                        push("  上传异常：%s: %s" % (type(exc).__name__, exc))
-                with LOCK2:
-                    STATE["uploading"] = False
-                    STATE["status"] = "已上传 %d 篇" % okn
-                push("=== 上传结束：成功 %d / %d 篇 ===" % (okn, len(ids)))
-
-            with LOCK2:
-                STATE["uploading"] = True
-            threading.Thread(target=up_worker, daemon=True).start()
-            return self._send(200, {"ok": True, "count": len(ids)})
-
-        if path == "/api/test":
-            def job():
-                try:
-                    o = OL(data.get("server") or load_config()["server"])
-                    o.login(data.get("user") or "admin", data.get("password") or "jankxia")
-                    root = "/" + (data.get("root") or "夸克/KidsReader").strip("/")
-                    n = len(o.list(root + "/content/ai"))
-                    push("连接成功：content/ai 现有 %d 篇" % n)
-                except Exception as exc:
-                    push("连接失败：%s" % exc)
-            threading.Thread(target=job, daemon=True).start()
-            return self._send(200, {"ok": True})
-
-        if path == "/api/test/conn":
-            cfg = load_config()
-            kind = (data.get("kind") or "article").strip()
-            server = (data.get("server") or cfg["server"]).strip()
-            user = (data.get("user") or "admin").strip()
-            password = data.get("password") or cfg["password"]
-            try:
-                o = OL(server)
-                o.login(user, password)
-                if kind == "quiz":
-                    root = "/" + cfg.get("quiz_root", "夸克/CleanMiTV/quiz").strip("/")
-                    names = [e["name"] for e in o.list(root)
-                             if e["name"].endswith(".json") and e["name"] != "index.json"]
-                    return self._send(200, {"ok": True,
-                                            "msg": "连接成功，题库目录现有 %d 个年级文件" % len(names)})
-                root = "/" + (data.get("root") or cfg.get("root", "夸克/KidsReader")).strip("/")
-                n = len(o.list(root + "/content/ai"))
-                return self._send(200, {"ok": True, "msg": "连接成功，文章目录现有 %d 篇" % n})
-            except Exception as exc:
-                return self._send(200, {"ok": False, "msg": str(exc)[:160]})
-
         if path == "/api/delete":
             aid = (data.get("id") or "").strip()
             if not aid or "/" in aid or "\\" in aid:
                 return self._send(200, {"ok": False, "msg": "文章 id 不合法"})
             with LOCK:
                 t = TASKS.get(aid) or {}
-            if t.get("status") in ("写稿中", "配音中", "上传中"):
+            if t.get("status") in ("写稿中", "配音中", "排队中"):
                 return self._send(200, {"ok": False,
                                         "msg": "这篇正在%s，等它停下来再删" % t.get("status")})
             folder = OUTPUT / aid
@@ -2094,9 +1662,7 @@ class Handler(BaseHTTPRequestHandler):
                 TASKS.pop(aid, None)
                 if aid in TASK_ORDER:
                     TASK_ORDER.remove(aid)
-            push("已删除本地稿子 %s（%d 个文件）%s" % (
-                aid, removed,
-                "，网盘上的副本没有动" if t.get("upload_done") else ""))
+            push("已删除本地稿子 %s（%d 个文件）" % (aid, removed))
             return self._send(200, {"ok": True, "removed": removed})
 
         if path == "/api/quiz/ai":
@@ -2107,12 +1673,11 @@ class Handler(BaseHTTPRequestHandler):
                     data.get("subject"), int(data.get("count") or 5),
                     data.get("topic") or "")
                 resp = {"ok": True, "questions": questions, "dropped": dropped}
-                if data.get("autoupload", True):
-                    result = quiz_ai_commit(
-                        cfg, data.get("stage"), int(data.get("grade") or 1),
-                        data.get("subject"), questions,
-                        lambda m: push(m, channel="quiz"))
-                    resp.update({"uploaded": True, **result})
+                result = quiz_ai_commit(
+                    cfg, data.get("stage"), int(data.get("grade") or 1),
+                    data.get("subject"), questions,
+                    lambda m: push(m, channel="quiz"))
+                resp.update({"committed": True, **result})
                 return self._send(200, resp)
             except Exception as exc:
                 return self._send(200, {"ok": False, "msg": str(exc)[:160]})
@@ -2128,17 +1693,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/quiz/upload":
             cfg = load_config()
-            for k in ("server", "user", "password"):
-                if data.get(k):
-                    cfg[k] = data[k]
-            save_config(cfg)
             try:
                 result = quiz_upload_pack(cfg, lambda m: push(m, channel="quiz"))
-                push("题库上传完成：%d 个年级文件，共 %d 题，版本 %s"
+                push("本地题库清单已重建：%d 个年级文件，共 %d 题，版本 %s"
                      % (len(result["changed"]), result["total"], result["version"]), channel="quiz")
                 return self._send(200, {"ok": True, **result})
             except Exception as exc:
-                push("题库上传失败：%s" % exc, channel="quiz")
+                push("题库重建失败：%s" % exc, channel="quiz")
                 return self._send(200, {"ok": False, "msg": str(exc)[:160]})
 
         if path == "/api/delete_many":
@@ -2153,7 +1714,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 with LOCK:
                     t = TASKS.get(aid) or {}
-                if t.get("status") in ("写稿中", "配音中", "上传中", "排队中"):
+                if t.get("status") in ("写稿中", "配音中", "排队中"):
                     skipped.append({"id": aid, "msg": "正在%s" % t.get("status")})
                     continue
                 folder = OUTPUT / aid
@@ -2171,7 +1732,7 @@ class Handler(BaseHTTPRequestHandler):
                     if aid in TASK_ORDER:
                         TASK_ORDER.remove(aid)
                 removed += 1
-            push("批量删除：清掉 %d 篇本地稿，跳过 %d 篇（网盘副本未动）" % (removed, len(skipped)))
+            push("批量删除：清掉 %d 篇本地稿，跳过 %d 篇" % (removed, len(skipped)))
             return self._send(200, {"ok": True, "removed": removed, "skipped": skipped})
 
         return self._send(404, "not found")
@@ -2227,13 +1788,7 @@ def run_cli(args):
         "offline": args.offline,
     }
     log = lambda m: print(m, flush=True)
-    made = run_job(cfg, opts, log, threading.Event())
-    if args.upload and made:
-        ok = 0
-        for m in made:
-            if upload_one(cfg, m["aid"], log):
-                ok += 1
-        log("上传完成 %d / %d 篇" % (ok, len(made)))
+    run_job(cfg, opts, log, threading.Event())
 
 
 def main():
@@ -2250,7 +1805,6 @@ def main():
     ap.add_argument("--no-audio", action="store_true")
     ap.add_argument("--no-cover", action="store_true")
     ap.add_argument("--no-dup", action="store_true")
-    ap.add_argument("--upload", action="store_true", help="命令行模式下生成后直接上传")
     args = ap.parse_args()
     if args.cli:
         run_cli(args)

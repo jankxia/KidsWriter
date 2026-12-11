@@ -355,12 +355,6 @@ body.logged-out .tabs, body.logged-out main, body.logged-out .me-area { display:
   background: #fff; color: #a09580; font-size: 12px; cursor: pointer; font-family: inherit; }
 .q-row .q-del:hover { border-color: #d9534f; color: #d9534f; }
 
-/* 网盘连接状态点 */
-.conn-state { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: #8a8172; margin-top: 8px; min-height: 18px; }
-.conn-dot { width: 9px; height: 9px; border-radius: 50%; background: #c9c0ae; flex: 0 0 auto; }
-.conn-dot.ok { background: #4fa96b; box-shadow: 0 0 0 3px rgba(79,169,107,.16); }
-.conn-dot.no { background: #d9534f; box-shadow: 0 0 0 3px rgba(217,83,79,.16); }
-
 /* 出题/手动表单自适应文本框 */
 .field textarea {
   flex: 1 1 auto; min-width: 0; min-height: 34px; padding: 8px 10px;
@@ -444,8 +438,8 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
 
 <header>
   <h1>阅答题</h1>
-  <span class="ver">v2.22</span>
-  <span class="flow">阅读 → 写稿 → 出题 → 答题；题库在 NAS 本地，文章存网盘，电视端共用同一套</span>
+  <span class="ver">v2.23</span>
+  <span class="flow">阅读 → 写稿 → 出题 → 答题；题库与文章都在 NAS 本地，电视端共用同一套</span>
   <span class="me-area">
     <span id="meInfo" class="me-info"></span>
     <button id="btnAccounts" class="btn-ghost" hidden>账户管理</button>
@@ -465,15 +459,6 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
 <div id="page-writer">
 <main>
   <div class="col-left">
-    <div class="card">
-      <h2>网盘</h2>
-      <div class="field"><label>服务器</label><input id="server" placeholder="https://list.717611.xyz"></div>
-      <div class="field"><label>账号</label><input id="user" placeholder="admin"></div>
-      <div class="field"><label>密码</label><input id="password" type="password"></div>
-      <button class="btn-ghost" style="width:100%;height:34px;margin-top:4px" id="btnTest">测试连接</button>
-      <div class="conn-state"><span class="conn-dot" id="wConnDot"></span><span id="wConnMsg">未测试</span></div>
-    </div>
-
     <div class="card">
       <h2>本次生成</h2>
       <div class="field"><label>分类</label><select id="grade"></select></div>
@@ -509,7 +494,6 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
       <span id="taskSummary">还没有文章</span>
       <div class="spacer"></div>
       <button class="btn-mini danger" id="btnDelSel" disabled>删除选中</button>
-      <button class="btn-mini" id="btnUploadAll" disabled>全部上传</button>
     </div>
     <div class="tasks" id="taskList"><div class="t-empty">点「开始生成」，这里会一篇一篇出现进度。</div></div>
     <div class="logs">
@@ -551,7 +535,7 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
   <div class="quiz-body" id="qBody">
     <div class="q-card" id="qEmpty">
       <div class="q-text">从左边选好学段、年级和学科，点「开始练习」。</div>
-      <div class="quiz-hint">题库存放在 NAS 本地目录，与电视端 CleanMiTV 共用同一套题；首次打开会先拉取对应年级文件。</div>
+      <div class="quiz-hint">题库存放在 NAS 本地目录，与电视端 CleanMiTV 共用同一套题；打开后读取对应年级文件。</div>
     </div>
   </div>
 </div>
@@ -560,14 +544,6 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
 <div id="page-author" hidden>
 <div class="quiz-main">
   <div class="quiz-side">
-    <div class="card">
-      <h2>网盘</h2>
-      <div class="field"><label>服务器</label><input id="aServer" placeholder="https://list.717611.xyz"></div>
-      <div class="field"><label>账号</label><input id="aUser" placeholder="admin"></div>
-      <div class="field"><label>密码</label><input id="aPassword" type="password"></div>
-      <button class="btn-ghost" style="width:100%;height:34px;margin-top:4px" id="btnTestAuthor">测试连接</button>
-      <div class="conn-state"><span class="conn-dot" id="aConnDot"></span><span id="aConnMsg">未测试</span></div>
-    </div>
     <div class="card">
       <h2>出题设置</h2>
       <div class="field"><label>学段</label><select id="aStage"></select></div>
@@ -619,9 +595,8 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
       <span id="aSummary">还没有题目</span>
       <div class="spacer"></div>
       <button class="btn-mini" id="btnSave">保存暂存</button>
-      <button class="btn-mini" id="btnUpload">上传题库到网盘</button>
     </div>
-    <div class="tasks" id="aList"><div class="t-empty">选好学段、年级、学科，用「AI 生成」或手动加题；确认后保存暂存，再上传题库。</div></div>
+    <div class="tasks" id="aList"><div class="t-empty">选好学段、年级、学科，用「AI 生成」或手动加题；确认后保存暂存即可。</div></div>
     <div class="logs">
       <div class="logs-head">出题日志<div class="spacer"></div><span id="aStatus">就绪</span></div>
       <div class="log-body" id="aLog"></div>
@@ -643,19 +618,19 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
       </div>
       <div class="reader-bar" id="readerBar" hidden><i></i></div>
     </div>
-    <div class="tasks" id="rList" style="flex:1 1 auto"><div class="t-empty">网盘上还没有文章。</div></div>
+    <div class="tasks" id="rList" style="flex:1 1 auto"><div class="t-empty">本地还没有文章。</div></div>
   </div>
   <div class="quiz-body">
     <div class="q-card" id="rReader">
       <div class="q-text">从左边选一篇文章开始阅读。</div>
-      <div class="quiz-hint">文章、封面与逐句音频都在 OpenList 夸克网盘，与电视端 KidsReader 同一套。</div>
+      <div class="quiz-hint">文章、封面与逐句音频都在 NAS 本地目录，与电视端 KidsReader 同一套。</div>
     </div>
   </div>
 </div>
 </div>
 
 <footer>
-  <span class="f-brand">阅答题 V2.22</span>
+  <span class="f-brand">阅答题 V2.23</span>
   <span class="f-links">生成文章 · 通用题库</span>
   <span class="f-date" id="footDate"></span>
 </footer>
@@ -668,7 +643,7 @@ let cursor = 0, logCount = 0, running = false;
 const cards = new Map();
 const selected = new Set();          // 勾选的待删除篇目
 let taskRows = [];                   // 最近一次拉到任务列表
-const BUSY = ['写稿中', '配音中', '上传中', '排队中'];
+const BUSY = ['写稿中', '配音中', '排队中'];
 
 function fillGrades() {
   $('grade').innerHTML = GRADES.map(g => `<option value="${g}">${g}</option>`).join('');
@@ -694,12 +669,6 @@ async function boot() {
 async function loadConfig() {
   try {
     const c = await (await fetch('/api/config')).json();
-    if (c.server !== undefined) $('server').value = c.server;
-    if (c.user !== undefined) $('user').value = c.user;
-    if (c.password !== undefined) $('password').value = c.password;
-    if ($('aServer')) $('aServer').value = c.server || '';
-    if ($('aUser')) $('aUser').value = c.user || '';
-    if ($('aPassword')) $('aPassword').value = c.password || '';
     $('grade').value = c.grade || '小学二年级';
     $('chars').value = c.chars; $('count').value = c.count;
   } catch (e) {}
@@ -808,9 +777,8 @@ async function refreshTopic() {
 }
 
 function stateCls(t) {
-  if (t.status === '失败' || t.status === '上传失败') return 'err';
-  if (t.status === '已上传') return 'done';
-  if (t.status === '待上传') return 'wait';
+  if (t.status === '失败') return 'err';
+  if (t.status === '已生成') return 'done';
   if (t.status === '排队中') return '';
   return 'run';
 }
@@ -833,9 +801,7 @@ function makeCard(t) {
     <div class="t-bottom">
       <span class="t-step"></span>
       <button class="t-del" title="删除本地这篇">删除</button>
-      <button class="t-up" disabled>上传</button>
     </div>`;
-  el.querySelector('.t-up').onclick = () => upload([t.id]);
   el.querySelector('.t-del').onclick = () => dropOne(t.id);
   el.querySelector('.t-sel').onchange = e => {
     if (e.target.checked) selected.add(t.id); else selected.delete(t.id);
@@ -851,8 +817,7 @@ function updateCard(el, t) {
   const meta = [];
   if (t.chars) meta.push(t.chars + ' 字');
   if (t.sents) meta.push(t.sents + ' 句');
-  if (t.status === '上传中' || t.status === '已上传') meta.push('mp3 ' + t.upload_done_count + '/' + t.upload_total);
-  else if (t.mp3) meta.push(t.mp3 + ' 条音频');
+  if (t.mp3) meta.push(t.mp3 + ' 条音频');
   if (t.cover) meta.push(t.cover.replace('.jpg',''));
   if (t.category) meta.push(t.category);
   el.querySelector('.t-meta').textContent = meta.join(' · ');
@@ -864,7 +829,6 @@ function updateCard(el, t) {
   bar.style.width = Math.max(0, Math.min(100, t.progress || 0)) + '%';
   bar.style.background = cls === 'done' ? '#4fa96b' : cls === 'wait' ? '#f0b429' : cls === 'err' ? '#d9534f' : '#ff7a45';
   el.querySelector('.t-step').textContent = t.step || '';
-  const up = el.querySelector('.t-up');
   const del = el.querySelector('.t-del');
   const busy = BUSY.indexOf(t.status) >= 0;
   del.disabled = busy;
@@ -872,15 +836,6 @@ function updateCard(el, t) {
   sel.disabled = busy;
   sel.checked = !busy && selected.has(t.id);
   sel.title = busy ? '正在' + t.status + '，不能删' : '勾选后可批量删除';
-  if (t.upload_done) {
-    up.disabled = true; up.textContent = '已上传'; up.className = 't-up gray';
-  } else if (t.ready) {
-    up.disabled = false; up.textContent = '上传'; up.className = 't-up';
-  } else if (t.status === '上传中') {
-    up.disabled = true; up.textContent = '上传中…'; up.className = 't-up';
-  } else {
-    up.disabled = true; up.textContent = '上传'; up.className = 't-up';
-  }
 }
 
 function renderTasks(tasks) {
@@ -899,14 +854,11 @@ function renderTasks(tasks) {
     if (!el) { el = makeCard(t); cards.set(t.id, el); list.appendChild(el); }
     updateCard(el, t);
   }
-  const readyN = tasks.filter(t => t.ready && !t.upload_done).length;
-  const upN = tasks.filter(t => t.upload_done).length;
+  const readyN = tasks.filter(t => t.ready).length;
   const sum = [];
   if (tasks.length) sum.push(`共 ${tasks.length} 篇`);
-  if (readyN) sum.push(`<b>${readyN} 篇待上传</b>`);
-  if (upN) sum.push(`已上传 ${upN} 篇`);
+  if (readyN) sum.push(`${readyN} 篇已生成`);
   $('taskSummary').innerHTML = sum.length ? sum.join(' · ') : '还没有文章';
-  $('btnUploadAll').disabled = readyN === 0;
   syncSelection();
 }
 
@@ -937,7 +889,7 @@ async function poll() {
         const text = (ln && typeof ln === 'object') ? (ln.msg || '') : (ln || '');
         const div = document.createElement('div');
         if (text.startsWith('===') || text.startsWith('---')) div.className = 'em';
-        else if (text.indexOf('[配音中]') >= 0 || text.indexOf('[上传中]') >= 0) div.className = 'run';
+        else if (text.indexOf('[配音中]') >= 0) div.className = 'run';
         else if (text.indexOf('[写稿中]') >= 0) div.className = 'write';
         div.textContent = text || ' ';
         body.appendChild(div);
@@ -962,7 +914,6 @@ async function poll() {
 
 async function start() {
   const body = {
-    server: $('server').value.trim(), user: $('user').value.trim(), password: $('password').value,
     grade: $('grade').value, chars: +$('chars').value || 400, count: +$('count').value || 1,
     topic: $('topic').value.trim(),
     do_audio: $('do_audio').checked, do_cover: $('do_cover').checked,
@@ -971,12 +922,8 @@ async function start() {
   const r = await (await fetch('/api/start', {method:'POST', body: JSON.stringify(body)})).json();
   if (!r.ok) alert(r.msg || '启动失败');
 }
-async function upload(ids) {
-  const r = await (await fetch('/api/upload', {method:'POST', body: JSON.stringify({ids})})).json();
-  if (!r.ok) alert(r.msg || '没有可上传的文章');
-}
 async function dropOne(id) {
-  if (!confirm('删除本地这篇？已上传到网盘的副本不受影响。')) return;
+  if (!confirm('删除本地这篇？')) return;
   const r = await (await fetch('/api/delete', {method:'POST', body: JSON.stringify({id})})).json();
   if (!r.ok) { alert(r.msg || '删除失败'); return; }
   const el = cards.get(id);
@@ -991,7 +938,7 @@ async function dropSelected() {
     return !t || BUSY.indexOf(t.status) < 0;
   });
   if (!ids.length) { alert('选中的文章都在生成中，等它们停下来再删'); return; }
-  if (!confirm(`删除选中的 ${ids.length} 篇本地稿？已上传到网盘的副本不受影响。`)) return;
+  if (!confirm(`删除选中的 ${ids.length} 篇本地稿？`)) return;
   const r = await (await fetch('/api/delete_many', {method:'POST', body: JSON.stringify({ids})})).json();
   if (!r.ok) { alert(r.msg || '删除失败'); return; }
   for (const id of ids) {
@@ -1008,30 +955,10 @@ async function dropSelected() {
   await poll();
 }
 
-async function testConn() {
-  const dot = $('wConnDot'), msg = $('wConnMsg'), btn = $('btnTest');
-  btn.disabled = true; dot.className = 'conn-dot'; msg.textContent = '连接中…';
-  try {
-    const r = await (await fetch('/api/test/conn', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ kind: 'article', server: $('server').value.trim(),
-        user: $('user').value.trim(), password: $('password').value })
-    })).json();
-    if (r.ok) { dot.className = 'conn-dot ok'; msg.textContent = r.msg || '已连接'; }
-    else { dot.className = 'conn-dot no'; msg.textContent = r.msg || '未连接'; }
-  } catch (e) { dot.className = 'conn-dot no'; msg.textContent = '未连接：' + e.message; }
-  btn.disabled = false;
-}
-
 $('btnStart').onclick = start;
 $('btnStop').onclick = () => fetch('/api/stop', {method:'POST'});
-$('btnTest').onclick = testConn;
 $('btnTopic').onclick = refreshTopic;
 $('btnTopicClear').onclick = () => { $('topic').value = ''; $('topic').focus(); };
-$('btnUploadAll').onclick = () => {
-  const ids = [...cards.keys()];
-  upload(ids);
-};
 $('btnDelSel').onclick = dropSelected;
 $('selAll').onchange = e => {
   const pick = selectableIds();
@@ -1314,7 +1241,7 @@ async function authLoad() {
   const r = await (await fetch('/api/quiz/edit?name=' + encodeURIComponent(AUTH.name))).json();
   if (!r.ok) { authLog('载入失败：' + (r.msg || '')); return; }
   AUTH.questions = r.questions || [];
-  authLog(`已载入 ${AUTH.name}，共 ${AUTH.questions.length} 题（${r.source === 'local' ? '本地暂存' : '网盘基线'}）`);
+  authLog(`已载入 ${AUTH.name}，共 ${AUTH.questions.length} 题（本地）`);
   authRender();
 }
 
@@ -1361,20 +1288,6 @@ function authClearForm() {
   $('aAns').value = '0'; $('aLevel').value = '1';
 }
 
-async function authTestConn() {
-  const dot = $('aConnDot'), msg = $('aConnMsg'), btn = $('btnTestAuthor');
-  btn.disabled = true; dot.className = 'conn-dot'; msg.textContent = '连接中…';
-  try {
-    const r = await (await fetch('/api/test/conn', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ kind: 'quiz', server: $('aServer').value.trim(), user: $('aUser').value.trim(), password: $('aPassword').value })
-    })).json();
-    if (r.ok) { dot.className = 'conn-dot ok'; msg.textContent = r.msg || '已连接'; }
-    else { dot.className = 'conn-dot no'; msg.textContent = r.msg || '未连接'; }
-  } catch (e) { dot.className = 'conn-dot no'; msg.textContent = '未连接：' + e.message; }
-  btn.disabled = false;
-}
-
 async function authAi() {
   authLog('AI 出题中…');
   const body = { stage: AUTH.stage, grade: AUTH.grade, subject: AUTH.subject,
@@ -1399,8 +1312,8 @@ async function authAi() {
   if (!r.ok) { authLog('AI 出题失败：' + (r.msg || '')); return; }
   AUTH.questions.push(...(r.questions || []));
   const skipDrop = (r.dropped && r.dropped > 0) ? `，已剔除残缺 ${r.dropped} 题` : '';
-  const dup = r.uploaded ? `，去重后新增 ${r.added} 题` : '';
-  if (r.uploaded) authLog(`AI 生成 ${r.questions.length} 题${skipDrop}${dup}，已自动上传网盘（当前年级共 ${r.total} 题，版本 ${r.version}）`);
+  const dup = (r.added !== undefined) ? `，去重后新增 ${r.added} 题` : '';
+  if (r.committed) authLog(`AI 生成 ${r.questions.length} 题${skipDrop}${dup}，已保存到本地题库（当前年级共 ${r.total} 题，版本 ${r.version}）`);
   else authLog(`AI 生成 ${r.questions.length} 题${skipDrop}，已并入当前年级列表`);
   authRender();
 }
@@ -1409,15 +1322,8 @@ async function authSave() {
   const r = await (await fetch('/api/quiz/save', {
     method: 'POST', body: JSON.stringify({ name: AUTH.name, questions: AUTH.questions })
   })).json();
-  if (r.ok) authLog(`已保存暂存 ${AUTH.name}，${r.count} 题；确认无误后点「上传题库到网盘」`);
+  if (r.ok) authLog(`已保存本地题库 ${AUTH.name}，${r.count} 题`);
   else authLog('保存失败：' + (r.msg || ''));
-}
-
-async function authUpload() {
-  authLog('开始上传题库到网盘…');
-  const r = await (await fetch('/api/quiz/upload', { method: 'POST', body: '{}' })).json();
-  if (r.ok) authLog(`上传完成：${(r.changed || []).length} 个年级文件，共 ${r.total} 题，版本 ${r.version}`);
-  else authLog('上传失败：' + (r.msg || ''));
 }
 
 function autoGrow(el) { if (el) { el.style.height = 'auto'; el.style.height = Math.max(34, el.scrollHeight) + 'px'; } }
@@ -1426,7 +1332,6 @@ document.querySelectorAll('#page-author textarea').forEach(t => t.addEventListen
 $('aStage').onchange = () => { authRenderGrades(); authRenderSubjects(); authLoad(); };
 $('aGrade').onchange = authLoad;
 $('aSubject').onchange = () => { AUTH.subject = $('aSubject').value; authRender(); };
-$('btnTestAuthor').onclick = authTestConn;
 $('btnAdd').onclick = () => {
   try {
     AUTH.questions.push(authCollectForm());
@@ -1437,7 +1342,6 @@ $('btnAdd').onclick = () => {
 $('btnAi').onclick = authAi;
 $('btnLoadEdit').onclick = authLoad;
 $('btnSave').onclick = authSave;
-$('btnUpload').onclick = authUpload;
 
 if (QUIZ.meta) { authFillStage(); authLoad(); }
 
@@ -1485,7 +1389,7 @@ async function readerLoadList() {
       list.innerHTML = `<div class="t-empty">加载失败：${escapeHtml(r.msg || '')}</div>`; return;
     }
     READ.articles = r.articles || [];
-    if (!READ.articles.length) { list.innerHTML = '<div class="t-empty">网盘上还没有文章。</div>'; return; }
+    if (!READ.articles.length) { list.innerHTML = '<div class="t-empty">本地还没有文章。</div>'; return; }
     list.innerHTML = '';
     const read = new Set(readIds());
     READ.articles.forEach(a => {
