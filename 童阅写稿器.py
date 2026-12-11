@@ -480,11 +480,27 @@ def _quiz_http_ranged(url, timeout, last_err):
     return bytes(out)
 
 
+def quiz_local_manifest():
+    """本地暂存目录里的清单 index.json；没有或损坏返回 None。"""
+    p = quiz_edit_path("index.json")
+    if not p.exists():
+        return None
+    try:
+        node = json.loads(p.read_text(encoding="utf-8-sig"))
+        return node if (node.get("files") or []) else None
+    except Exception:
+        return None
+
+
 def quiz_manifest(cfg, force=False):
-    """返回 (清单 dict, 答中的镜像 base)；五分钟内复用缓存。"""
+    """返回 (清单 dict, 答中的镜像 base)；五分钟内复用缓存。本地 quiz-edit 优先，网盘兜底。"""
     if not force and _quiz_manifest["root"] and \
             time.time() - _quiz_manifest["at"] < QUIZ_CACHE_GAP:
         return _quiz_manifest["root"], _quiz_manifest["base"]
+    local = quiz_local_manifest()
+    if local is not None:
+        _quiz_manifest.update(at=time.time(), root=local, base="local")
+        return local, "local"
     last = None
     for base in quiz_candidates(cfg):
         if not base:
@@ -519,12 +535,16 @@ def _quiz_file_mirrors(base, entry, name):
 
 
 def quiz_questions(cfg, name):
-    """按年级文件名取题目列表，带 sha256 校验与后端缓存。"""
+    """按年级文件名取题目列表；本地 quiz-edit 优先，网盘镜像兜底并带 sha256 校验。"""
     m = QUIZ_FILE_RE.match(name or "")
     if not m:
         raise RuntimeError("题库文件名不合法：%s" % name)
     if name in _quiz_files:
         return _quiz_files[name]
+    local = quiz_local_questions(name)
+    if local:
+        _quiz_files[name] = local
+        return local
     root, base = quiz_manifest(cfg)
     entry = next((f for f in root.get("files", []) if f.get("name") == name), None)
     sha = (entry or {}).get("sha256", "").strip().lower()
@@ -1738,6 +1758,19 @@ class Handler(BaseHTTPRequestHandler):
                 return
         if path in self.USER_GET and not self._current():
             return self._send(401, {"ok": False, "msg": "未登录，请先登录"})
+        if path == "/quiz" or path.startswith("/quiz/"):
+            # 本地题库静态目录：免登录直接给电视端下载 index.json 与各年级 json，不再经网盘。
+            name = urllib.parse.unquote(path[len("/quiz/"):]) if path.startswith("/quiz/") else "index.json"
+            if name in ("", "/"):
+                name = "index.json"
+            if ".." in name or name.startswith("/") or "/" in name:
+                return self._send(404, "not found")
+            if name != "index.json" and not QUIZ_FILE_RE.match(name):
+                return self._send(404, "not found")
+            p = quiz_edit_path(name)
+            if not p.exists():
+                return self._send(404, {"ok": False, "msg": "missing " + name})
+            return self._send_bytes(200, p.read_bytes(), "application/json; charset=utf-8")
         if path in ("/", "/index.html"):
             html = UI_HTML.read_text(encoding="utf-8") if UI_HTML.exists() else "缺少 界面.html"
             return self._send(200, html, "text/html; charset=utf-8")

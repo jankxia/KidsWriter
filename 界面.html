@@ -444,8 +444,8 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
 
 <header>
   <h1>阅答题</h1>
-  <span class="ver">v2.21</span>
-  <span class="flow">阅读 → 写稿 → 出题 → 答题；文章与题库都在夸克网盘，电视端共用同一套</span>
+  <span class="ver">v2.22</span>
+  <span class="flow">阅读 → 写稿 → 出题 → 答题；题库在 NAS 本地，文章存网盘，电视端共用同一套</span>
   <span class="me-area">
     <span id="meInfo" class="me-info"></span>
     <button id="btnAccounts" class="btn-ghost" hidden>账户管理</button>
@@ -551,7 +551,7 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
   <div class="quiz-body" id="qBody">
     <div class="q-card" id="qEmpty">
       <div class="q-text">从左边选好学段、年级和学科，点「开始练习」。</div>
-      <div class="quiz-hint">题库存放在 OpenList 夸克网盘，与电视端 CleanMiTV 共用同一套题；首次打开会先拉取对应年级文件。</div>
+      <div class="quiz-hint">题库存放在 NAS 本地目录，与电视端 CleanMiTV 共用同一套题；首次打开会先拉取对应年级文件。</div>
     </div>
   </div>
 </div>
@@ -655,7 +655,7 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
 </div>
 
 <footer>
-  <span class="f-brand">阅答题 V2.21</span>
+  <span class="f-brand">阅答题 V2.22</span>
   <span class="f-links">生成文章 · 通用题库</span>
   <span class="f-date" id="footDate"></span>
 </footer>
@@ -1041,7 +1041,7 @@ $('selAll').onchange = e => {
 };
 
 /* ================= 答题库 ================= */
-const QUIZ = { meta: null, bank: [], round: [], idx: 0, right: 0, wrong: 0, history: [], playing: false };
+const QUIZ = { meta: null, bank: [], round: [], idx: 0, right: 0, wrong: 0, history: [], playing: false, prev: [] };
 const Q_LETTERS = ['A', 'B', 'C', 'D'];
 const CN_NUM = ['一','二','三','四','五','六','七','八','九','十','十一','十二'];
 
@@ -1108,9 +1108,14 @@ async function quizStart() {
     if (subjects.length) bank = bank.filter(q => subjects.includes(q.s));
     const seen = new Set();
     bank = bank.filter(q => { if (seen.has(q.id)) return false; seen.add(q.id); return true; });
-    shuffle(bank);
+    // 尽量避开上一套出现过的题；池子不够时再补回，保证一轮不为空。
+    const prev = new Set(QUIZ.prev || []);
+    const fresh = bank.filter(q => !prev.has(q.id));
+    const fill = bank.filter(q => prev.has(q.id));
+    shuffle(fresh); shuffle(fill);
     QUIZ.bank = bank;
-    QUIZ.round = bank.slice(0, Math.min(n, bank.length));
+    QUIZ.round = fresh.concat(fill).slice(0, Math.min(n, bank.length));
+    QUIZ.prev = QUIZ.round.map(q => q.id);
     if (!QUIZ.round.length) {
       $('qBody').innerHTML = '<div class="q-card"><div class="quiz-feedback no">这个筛选条件下没有题目，换个学科试试。</div></div>';
       return;
@@ -1202,7 +1207,7 @@ function quizResetView() {
   QUIZ.playing = false;
   $('qBody').innerHTML = `<div class="q-card">
     <div class="q-text">从左边选好学段、年级和学科，点「开始练习」。</div>
-    <div class="quiz-hint">题库存放在 OpenList 夸克网盘，与电视端 CleanMiTV 共用同一套题。</div></div>`;
+    <div class="quiz-hint">题库存放在 NAS 本地目录，与电视端 CleanMiTV 共用同一套题。</div></div>`;
 }
 
 function todayStr() {
@@ -1217,8 +1222,17 @@ function gradeLabel(stage, grade) {
   return `${sl}${cn}年级`;
 }
 function readQuizStats() {
-  try { return JSON.parse(localStorage.getItem('quiz_stats') || '{}'); }
-  catch (e) { return {}; }
+  let s;
+  try { s = JSON.parse(localStorage.getItem('quiz_stats') || '{}'); }
+  catch (e) { s = {}; }
+  const today = todayStr();
+  // 每天重置：昨天按年级累计的答题/答对/答错与轮次都不保留，只留今日记录。
+  if (s.date !== today) {
+    s.byGrade = {};
+    s.today = null;
+    s.date = today;
+  }
+  return s;
 }
 function saveQuizStats(right, wrong) {
   const s = readQuizStats();
@@ -1227,6 +1241,7 @@ function saveQuizStats(right, wrong) {
   const g = s.byGrade[k] = s.byGrade[k] || { rounds: 0, right: 0, wrong: 0 };
   g.rounds++; g.right += right; g.wrong += wrong;
   const today = todayStr();
+  s.date = today;
   if (s.today && s.today.date === today) s.today.rounds++;
   else s.today = { date: today, rounds: 1 };
   localStorage.setItem('quiz_stats', JSON.stringify(s));
@@ -1238,14 +1253,13 @@ function quizLoadStats() {
   const box = $('qStats');
   if (!keys.length) { box.textContent = '还没有练习记录'; return; }
   const totalRounds = keys.reduce((a, k) => a + bg[k].rounds, 0);
-  const todayRounds = (s.today && s.today.date === todayStr()) ? s.today.rounds : 0;
-  let html = `<div>累计练习 ${totalRounds} 轮 · 今天练习 ${todayRounds} 轮</div>`;
+  let html = `<div>今日练习 ${totalRounds} 轮</div>`;
   keys.forEach(k => {
     const parts = k.split('-');
     const st = parts[0], gr = +parts[1];
     const g = bg[k];
     const ans = g.right + g.wrong;
-    html += `<div>${gradeLabel(st, gr)}：累计答题 ${ans} 道，答对 ${g.right} 题 · 答错 ${g.wrong} 题</div>`;
+    html += `<div>${gradeLabel(st, gr)}：今日答题 ${ans} 道，答对 ${g.right} 题 · 答错 ${g.wrong} 题</div>`;
   });
   box.innerHTML = html;
 }
