@@ -1355,10 +1355,11 @@ class Handler(BaseHTTPRequestHandler):
     ADMIN_POST = {"/api/start", "/api/stop",
                   "/api/delete", "/api/delete_many",
                   "/api/quiz/ai", "/api/quiz/save", "/api/quiz/upload"}
-    # 登录即可（管理员、一般账户都能访问）的答题/阅读接口
-    USER_GET = {"/api/quiz/manifest", "/api/quiz/file", "/api/quiz/edit",
-                "/api/reader/articles", "/api/reader/article", "/api/reader/audio",
-                "/api/reader/cover"}
+    # 登录即可（管理员、一般账户都能访问）的答题接口
+    USER_GET = {"/api/quiz/manifest", "/api/quiz/file", "/api/quiz/edit"}
+    # 电视 App 匿名读取：文章清单 / 正文 / 音频 / 封面，与 /quiz/* 静态目录一致，不要求登录
+    PUBLIC_GET = {"/api/reader/articles", "/api/reader/article", "/api/reader/audio",
+                  "/api/reader/cover"}
 
     def _read_token(self):
         h = self.headers.get("Authorization", "")
