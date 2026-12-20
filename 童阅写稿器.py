@@ -720,6 +720,15 @@ def reader_audio_bytes(cfg, aid, idx):
     if idx < 0 or idx >= len(sents):
         raise RuntimeError("句子序号不合法")
     d = _local_dir(aid)
+    # 磁盘 mp3 是稀疏跳号的：配音失败的句子被跳过，文件名保留原句号。
+    # 优先按句子自带的 audio 文件名定位；该文件缺失即视为这句没配音，
+    # 不回退到相邻句文件，避免音频与高亮句错位。仅当句子无 audio 记录时才按序号兜底。
+    named = os.path.basename((sents[idx].get("audio") or "").strip())
+    if named:
+        fp = d / named
+        if fp.exists():
+            return fp.read_bytes()
+        raise RuntimeError("本地无该句配音：%s #%d" % (aid, idx))
     for name in ("%03d.mp3" % (idx + 1), "%03d.mp3" % idx):
         fp = d / name
         if fp.exists():
