@@ -438,7 +438,7 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
 
 <header>
   <h1>阅答题</h1>
-  <span class="ver">v2.26</span>
+  <span class="ver">v2.27</span>
   <span class="flow">阅读 → 写稿 → 出题 → 答题；题库与文章都在 NAS 本地，电视端共用同一套</span>
   <span class="me-area">
     <span id="meInfo" class="me-info"></span>
@@ -480,6 +480,9 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
         <label><input type="checkbox" id="do_cover" checked>生成封面</label>
         <label><input type="checkbox" id="skip_dup" checked>避开已有标题</label>
         <label><input type="checkbox" id="offline">离线试跑</label>
+      </div>
+      <div class="field"><label style="flex:0 0 78px">企业微信通知</label>
+        <input id="wecom" type="text" placeholder="群机器人 Webhook 地址，留空不推送">
       </div>
       <div class="actions">
         <button class="btn-main" id="btnStart">开始生成</button>
@@ -630,7 +633,7 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
 </div>
 
 <footer>
-  <span class="f-brand">阅答题 V2.26</span>
+  <span class="f-brand">阅答题 V2.27</span>
   <span class="f-links">生成文章 · 通用题库</span>
   <span class="f-date" id="footDate"></span>
 </footer>
@@ -671,6 +674,7 @@ async function loadConfig() {
     const c = await (await fetch('/api/config')).json();
     $('grade').value = c.grade || '小学二年级';
     $('chars').value = c.chars; $('count').value = c.count;
+    $('wecom').value = c.wecom_webhook || '';
   } catch (e) {}
 }
 
@@ -912,7 +916,13 @@ async function poll() {
   } catch (e) {}
 }
 
+async function saveWebhook() {
+  try {
+    await fetch('/api/config', {method:'POST', body: JSON.stringify({wecom_webhook: $('wecom').value.trim()})});
+  } catch (e) {}
+}
 async function start() {
+  await saveWebhook();
   const body = {
     grade: $('grade').value, chars: +$('chars').value || 400, count: +$('count').value || 1,
     topic: $('topic').value.trim(),

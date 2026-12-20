@@ -133,6 +133,7 @@ DEFAULT_CONFIG = {
     "chars": 400,
     "count": 2,
     "skip_dup": True,
+    "wecom_webhook": "",
 }
 
 
@@ -156,6 +157,27 @@ def save_config(cfg):
     try:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def wecom_notify(cfg, category, total, done, status, note=""):
+    """企业微信群机器人进度通知。webhook 未配置或发送失败都不影响生成主流程。"""
+    try:
+        webhook = str(cfg.get("wecom_webhook") or "").strip()
+        if not webhook:
+            return
+        lines = ["生成：%s" % (category or "未分类"),
+                 "篇数：%d/%d" % (done, total),
+                 "完成状态：%s" % status]
+        if note:
+            lines.append(note)
+        payload = {"msgtype": "text", "text": {"content": "\n".join(lines)}}
+        req = urllib.request.Request(
+            webhook, data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            resp.read()
     except Exception:
         pass
 
@@ -1299,6 +1321,7 @@ def run_job(cfg, opts, log, stop, ids=None):
 
     stamp = int(time.time() * 1000)
     made = []
+    wecom_notify(cfg, grade, count, 0, "生成中")
     for i in range(count):
         if stop.is_set():
             log("已停止")
@@ -1320,7 +1343,10 @@ def run_job(cfg, opts, log, stop, ids=None):
             titles.append(r["title"])
             made.append(r)
             log("  进度 %d/%d 篇" % (len(made), count))
+            wecom_notify(cfg, grade, count, len(made), "已完成", "《%s》" % r["title"])
     log("")
+    final_status = "已完成" if len(made) == count else "部分完成"
+    wecom_notify(cfg, grade, count, len(made), final_status)
     log("=== 本次生成 %d / %d 篇，均已落到 NAS 本地 ===" % (len(made), count))
     return made
 
@@ -1371,7 +1397,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- 鉴权 ----
     ADMIN_GET = {"/api/state", "/api/tasks", "/api/quiz/edits"}
-    ADMIN_POST = {"/api/start", "/api/stop",
+    ADMIN_POST = {"/api/start", "/api/stop", "/api/config",
                   "/api/delete", "/api/delete_many",
                   "/api/quiz/ai", "/api/quiz/save", "/api/quiz/upload"}
     # 登录即可（管理员、一般账户都能访问）的答题接口
@@ -1473,6 +1499,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = {
                 "grade": cfg["grade"], "chars": cfg["chars"], "count": cfg["count"],
                 "voice": cfg["voice"], "rate": cfg["rate"],
+                "wecom_webhook": cfg.get("wecom_webhook", ""),
                 "covers": len(cover_pool()), "port": PORT,
                 "quiz_stages": QUIZ_STAGES, "subject_labels": SUBJECT_LABELS,
             }
@@ -1621,6 +1648,12 @@ class Handler(BaseHTTPRequestHandler):
         if path in self.ADMIN_POST:
             if not self._guard_admin():
                 return
+
+        if path == "/api/config":
+            cfg = load_config()
+            cfg["wecom_webhook"] = str(data.get("wecom_webhook") or "").strip()
+            save_config(cfg)
+            return self._send(200, {"ok": True, "wecom_webhook": cfg["wecom_webhook"]})
 
         if path == "/api/start":
             if STATE["running"]:
