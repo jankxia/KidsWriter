@@ -1701,22 +1701,14 @@ class Handler(BaseHTTPRequestHandler):
                 t = TASKS.get(aid) or {}
             if t.get("status") in ("写稿中", "配音中", "排队中"):
                 return self._send(200, {"ok": False,
-                                        "msg": "这篇正在%s，等它停下来再删" % t.get("status")})
-            folder = OUTPUT / aid
-            removed = 0
-            if folder.exists():
-                try:
-                    removed = sum(1 for p in folder.iterdir() if p.is_file())
-                    shutil.rmtree(folder)
-                except Exception as exc:
-                    return self._send(200, {"ok": False,
-                                            "msg": "删除失败：%s" % exc})
+                                        "msg": "这篇正在%s，等它停下来再清空记录" % t.get("status")})
+            # 只清空生成记录，NAS 上的文章资料（json/mp3/封面）保留不动
             with LOCK:
                 TASKS.pop(aid, None)
                 if aid in TASK_ORDER:
                     TASK_ORDER.remove(aid)
-            push("已删除本地稿子 %s（%d 个文件）" % (aid, removed))
-            return self._send(200, {"ok": True, "removed": removed})
+            push("已清空生成记录 %s（NAS 资料保留）" % aid)
+            return self._send(200, {"ok": True, "removed": 0})
 
         if path == "/api/quiz/ai":
             cfg = load_config()
@@ -1770,22 +1762,16 @@ class Handler(BaseHTTPRequestHandler):
                 if t.get("status") in ("写稿中", "配音中", "排队中"):
                     skipped.append({"id": aid, "msg": "正在%s" % t.get("status")})
                     continue
-                folder = OUTPUT / aid
-                if not folder.exists() and not t:
-                    skipped.append({"id": aid, "msg": "本地没有这篇"})
+                if not t:
+                    skipped.append({"id": aid, "msg": "没有这条生成记录"})
                     continue
-                if folder.exists():
-                    try:
-                        shutil.rmtree(folder)
-                    except Exception as exc:
-                        skipped.append({"id": aid, "msg": "删除失败：%s" % exc})
-                        continue
+                # 只清空生成记录，NAS 上的文章资料（json/mp3/封面）保留不动
                 with LOCK:
                     TASKS.pop(aid, None)
                     if aid in TASK_ORDER:
                         TASK_ORDER.remove(aid)
                 removed += 1
-            push("批量删除：清掉 %d 篇本地稿，跳过 %d 篇" % (removed, len(skipped)))
+            push("批量清空记录：%d 篇，跳过 %d 篇（NAS 资料保留）" % (removed, len(skipped)))
             return self._send(200, {"ok": True, "removed": removed, "skipped": skipped})
 
         return self._send(404, "not found")

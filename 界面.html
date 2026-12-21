@@ -438,7 +438,7 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
 
 <header>
   <h1>阅答题</h1>
-  <span class="ver">v2.27</span>
+  <span class="ver">v2.28</span>
   <span class="flow">阅读 → 写稿 → 出题 → 答题；题库与文章都在 NAS 本地，电视端共用同一套</span>
   <span class="me-area">
     <span id="meInfo" class="me-info"></span>
@@ -496,7 +496,7 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
       <label class="sel-all"><input type="checkbox" id="selAll">全选</label>
       <span id="taskSummary">还没有文章</span>
       <div class="spacer"></div>
-      <button class="btn-mini danger" id="btnDelSel" disabled>删除选中</button>
+      <button class="btn-mini danger" id="btnDelSel" disabled>清空选中记录</button>
     </div>
     <div class="tasks" id="taskList"><div class="t-empty">点「开始生成」，这里会一篇一篇出现进度。</div></div>
     <div class="logs">
@@ -633,7 +633,7 @@ footer .f-date { margin-left: auto; white-space: nowrap; }
 </div>
 
 <footer>
-  <span class="f-brand">阅答题 V2.27</span>
+  <span class="f-brand">阅答题 V2.28</span>
   <span class="f-links">生成文章 · 通用题库</span>
   <span class="f-date" id="footDate"></span>
 </footer>
@@ -804,7 +804,7 @@ function makeCard(t) {
     <div class="t-bar"><i></i></div>
     <div class="t-bottom">
       <span class="t-step"></span>
-      <button class="t-del" title="删除本地这篇">删除</button>
+      <button class="t-del" title="清空这篇的生成记录，NAS 资料保留">清空记录</button>
     </div>`;
   el.querySelector('.t-del').onclick = () => dropOne(t.id);
   el.querySelector('.t-sel').onchange = e => {
@@ -876,7 +876,7 @@ function syncSelection() {
   const btn = $('btnDelSel');
   const pick = selectableIds();
   btn.disabled = selected.size === 0;
-  btn.textContent = selected.size ? `删除选中 ${selected.size}` : '删除选中';
+  btn.textContent = selected.size ? `清空选中 ${selected.size} 篇记录` : '清空选中记录';
   all.disabled = pick.length === 0;
   all.checked = pick.length > 0 && pick.every(id => selected.has(id));
   all.indeterminate = selected.size > 0 && !all.checked;
@@ -933,9 +933,9 @@ async function start() {
   if (!r.ok) alert(r.msg || '启动失败');
 }
 async function dropOne(id) {
-  if (!confirm('删除本地这篇？')) return;
+  if (!confirm('清空这篇的生成记录？（NAS 上的文章资料保留，不会删除）')) return;
   const r = await (await fetch('/api/delete', {method:'POST', body: JSON.stringify({id})})).json();
-  if (!r.ok) { alert(r.msg || '删除失败'); return; }
+  if (!r.ok) { alert(r.msg || '操作失败'); return; }
   const el = cards.get(id);
   if (el) el.remove();
   cards.delete(id);
@@ -947,10 +947,10 @@ async function dropSelected() {
     const t = taskRows.find(x => x.id === id);
     return !t || BUSY.indexOf(t.status) < 0;
   });
-  if (!ids.length) { alert('选中的文章都在生成中，等它们停下来再删'); return; }
-  if (!confirm(`删除选中的 ${ids.length} 篇本地稿？`)) return;
+  if (!ids.length) { alert('选中的文章都在生成中，等它们停下来再清空记录'); return; }
+  if (!confirm(`清空选中的 ${ids.length} 篇生成记录？（NAS 上的文章资料保留，不会删除）`)) return;
   const r = await (await fetch('/api/delete_many', {method:'POST', body: JSON.stringify({ids})})).json();
-  if (!r.ok) { alert(r.msg || '删除失败'); return; }
+  if (!r.ok) { alert(r.msg || '操作失败'); return; }
   for (const id of ids) {
     const el = cards.get(id);
     if (el) el.remove();
@@ -959,7 +959,7 @@ async function dropSelected() {
   }
   const skipped = (r.skipped || []);
   if (skipped.length) {
-    alert(`已删 ${r.removed || 0} 篇，跳过 ${skipped.length} 篇：` +
+    alert(`已清空 ${r.removed || 0} 篇记录，跳过 ${skipped.length} 篇：` +
       skipped.map(s => s.id + ' ' + (s.msg || '')).join('；'));
   }
   await poll();
@@ -1274,8 +1274,9 @@ function authRender() {
       <div class="q-opts">
         ${q.o.map((o, oi) => `<div class="${oi === q.a ? 'ok' : ''}">${Q_LETTERS[oi]}. ${escapeHtml(o)}</div>`).join('')}
       </div>
-      <div class="q-actions"><button class="q-del">删除</button></div>`;
+      <div class="q-actions"><button class="q-del">移除本题</button></div>`;
     el.querySelector('.q-del').onclick = () => {
+      if (!confirm('移除这道题？（仅从当前列表去掉，点「保存暂存」后才写回 NAS 题库）')) return;
       AUTH.questions.splice(AUTH.questions.indexOf(q), 1);
       authRender();
     };
